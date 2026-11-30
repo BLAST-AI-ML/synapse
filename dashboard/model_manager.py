@@ -22,7 +22,6 @@ from trame.widgets import vuetify3 as vuetify
 
 from calibration_manager import build_inferred_calibration
 from error_manager import add_error
-from execution_mode_manager import EXECUTION_MODE_ITEMS, remote_backend_unavailable_expr
 from iriapi_manager import connect_to_nersc, monitor_iriapi_job
 from sfapi_manager import monitor_sfapi_job
 from state_manager import state
@@ -55,6 +54,11 @@ model_type_dict = {
 }
 
 
+TRAINING_MODE_ITEMS = [
+    {"title": "Local", "value": "local"},
+    {"title": "AmSC IRI API", "value": "iriapi"},
+    {"title": "NERSC Superfacility API", "value": "sfapi"},
+]
 SBATCH_SUBMIT_OPTION_MAP = {
     "-J": "name",
     "--job-name": "name",
@@ -842,7 +846,7 @@ class ModelManager:
                             vuetify.VSelect(
                                 v_model=("model_training_mode",),
                                 label="Training backend",
-                                items=(EXECUTION_MODE_ITEMS,),
+                                items=(TRAINING_MODE_ITEMS,),
                                 dense=True,
                                 hide_details=True,
                             )
@@ -863,7 +867,10 @@ class ModelManager:
                                 disabled=(
                                     (
                                         "model_training || "
-                                        f"{remote_backend_unavailable_expr('model_training_mode')}"
+                                        "(model_training_mode === 'sfapi' && "
+                                        "sfapi_perlmutter_status !== 'active') || "
+                                        "(model_training_mode === 'iriapi' && "
+                                        "iriapi_perlmutter_status !== 'up')"
                                     ),
                                 ),
                                 block=True,

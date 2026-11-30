@@ -61,7 +61,6 @@ def initialize_state():
     state.simulation_video = False
     # Simulation jobs
     state.simulation_running = False
-    state.simulation_running_mode = "local"
     state.simulation_running_status = None
     state.simulation_running_time = None
     state.simulatable = False

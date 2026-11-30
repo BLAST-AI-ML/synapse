@@ -81,7 +81,6 @@ def update(
         # Derive execution mode defaults from the experiment configuration file.
         execution_mode = config_dict.get("execution_mode") or {}
         state.model_training_mode = execution_mode.get("ml_training", "local")
-        state.simulation_running_mode = execution_mode.get("simulation", "local")
     state.model_mlflow_tracking_uri = (config_dict.get("mlflow") or {}).get(
         "tracking_uri"
     )
