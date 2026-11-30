@@ -4,13 +4,9 @@ from datetime import UTC, datetime
 
 from amsc_client import Client
 from amsc_client.facility.config import NERSC_CONFIG
+from trame.widgets import vuetify3 as vuetify
 
 from error_manager import add_error
-from nersc_api_common import (
-    USER_DATE_FORMAT,
-    load_credentials_card,
-    monitor_job,
-)
 from state_manager import state
 
 # Key of the NERSC token entry in the credentials file saved by the AmSC client
@@ -35,20 +31,18 @@ def connect_to_nersc():
     return client.facility("nersc")
 
 
-async def refresh_iriapi_job(iriapi_job):
-    # Refresh in a worker thread because the IRI client call is synchronous
-    await asyncio.to_thread(iriapi_job.refresh)
-
-
 async def monitor_iriapi_job(iriapi_job, state_variable):
-    return await monitor_job(
-        iriapi_job,
-        state_variable,
-        refresh=refresh_iriapi_job,
-        is_terminal=lambda job: job.is_terminal,
-        state_text=lambda job: job.state,
-        is_completed=lambda job: job.state == "COMPLETED" and job.exit_code == 0,
-    )
+    while not iriapi_job.is_terminal:
+        await asyncio.sleep(5)
+        # Refresh in a worker thread because the IRI client call is synchronous
+        await asyncio.to_thread(iriapi_job.refresh)
+        # Make the status more readable by putting in spaces and capitalizing the words
+        job_status = iriapi_job.state.replace("_", " ").title()
+        if state[state_variable] != job_status:
+            state[state_variable] = job_status
+            state.flush()
+            print("Job status: ", state[state_variable])
+    return iriapi_job.state == "COMPLETED" and iriapi_job.exit_code == 0
 
 
 def update_iriapi_info():
@@ -58,13 +52,14 @@ def update_iriapi_info():
         state.iriapi_key, expires_at = parse_iriapi_credentials(
             state.iriapi_key_dict["content"]
         )
+        user_format = "%B %d, %Y, %H:%M %Z"
         # Parse token expiration date from Unix timestamp
         expiration = datetime.fromtimestamp(expires_at, tz=UTC)
         # If token is not expired, update info, else set to expired/unavailable
         if expiration > datetime.now(UTC):
             # Update token expiration date
             state.iriapi_key_expiration = (
-                f"Valid Until {expiration.strftime(USER_DATE_FORMAT)}"
+                f"Valid Until {expiration.strftime(user_format)}"
             )
             nersc = connect_to_nersc()
             # Raise an error if the token is rejected: listing the projects requires
@@ -80,15 +75,13 @@ def update_iriapi_info():
         else:
             # Reset token expiration date
             state.iriapi_key_expiration = (
-                f"Expired On {expiration.strftime(USER_DATE_FORMAT)}"
+                f"Expired On {expiration.strftime(user_format)}"
             )
             # Reset Perlmutter status
             state.iriapi_perlmutter_description = "Unavailable"
             state.iriapi_perlmutter_status = "unavailable"
             title = "Unable to find a valid AmSC IRI API token"
-            msg = (
-                f"AmSC IRI API token expired on {expiration.strftime(USER_DATE_FORMAT)}"
-            )
+            msg = f"AmSC IRI API token expired on {expiration.strftime(user_format)}"
             add_error(title, msg)
             print(msg)
     except Exception as e:
@@ -115,11 +108,37 @@ def load_iriapi_credentials(**kwargs):
 
 def load_iriapi_card():
     print("Setting AmSC IRI API card...")
-    load_credentials_card(
-        key_dict_variable="iriapi_key_dict",
-        key_file_label="Token File",
-        key_file_accept=".json",
-        key_expiration_variable="iriapi_key_expiration",
-        key_expiration_label="Token Expiration",
-        perlmutter_description_variable="iriapi_perlmutter_description",
-    )
+    with vuetify.VCard():
+        with vuetify.VCardTitle("AmSC IRI API"):
+            with vuetify.VCardText():
+                # Row with component to upload input file
+                with vuetify.VRow():
+                    with vuetify.VCol():
+                        vuetify.VFileInput(
+                            v_model=("iriapi_key_dict",),
+                            label="Token File",
+                            accept=".json",
+                            prepend_icon="",
+                            prepend_inner_icon="mdi-paperclip",
+                            hide_details=True,
+                            style="cursor: pointer",
+                            __properties=["accept"],
+                        )
+                # Row with text field to display token expiration date
+                with vuetify.VRow():
+                    with vuetify.VCol():
+                        vuetify.VTextField(
+                            v_model=("iriapi_key_expiration",),
+                            label="Token Expiration",
+                            readonly=True,
+                            hide_details=True,
+                        )
+                # Row with text field to display Perlmutter status
+                with vuetify.VRow():
+                    with vuetify.VCol():
+                        vuetify.VTextField(
+                            v_model=("iriapi_perlmutter_description",),
+                            label="Perlmutter Status",
+                            readonly=True,
+                            hide_details=True,
+                        )

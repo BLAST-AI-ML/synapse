@@ -451,16 +451,14 @@ def hpc_route():
     with RouterViewLayout(server, "/hpc"):
         with vuetify.VRow():
             with vuetify.VCol(cols=12, md=6):
-                # Supefacility API card
-                with vuetify.VCard():
-                    vuetify.VCardTitle("NERSC Superfacility API")
-                    with vuetify.VCardText():
+                # NERSC Superfacility API card
+                with vuetify.VRow():
+                    with vuetify.VCol():
                         load_sfapi_card()
             with vuetify.VCol(cols=12, md=6):
                 # AmSC IRI API card
-                with vuetify.VCard():
-                    vuetify.VCardTitle("AmSC IRI API")
-                    with vuetify.VCardText():
+                with vuetify.VRow():
+                    with vuetify.VCol():
                         load_iriapi_card()
 
 
