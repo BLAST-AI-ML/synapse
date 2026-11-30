@@ -59,27 +59,19 @@ TRAINING_MODE_ITEMS = [
     {"title": "AmSC IRI API", "value": "iriapi"},
     {"title": "NERSC Superfacility API", "value": "sfapi"},
 ]
+# Mapping from the SBATCH options used in the training script to the AmSC IRI API ones
 SBATCH_SUBMIT_OPTION_MAP = {
-    "-J": "name",
-    "--job-name": "name",
-    "-q": "queue",
-    "--qos": "queue",
-    "-A": "account",
-    "--account": "account",
     "-t": "duration",
-    "--time": "duration",
     "-N": "nodes",
-    "--nodes": "nodes",
+    "-J": "name",
+    "-A": "account",
+    "-q": "queue",
     "-o": "stdout_path",
-    "--output": "stdout_path",
     "-e": "stderr_path",
-    "--error": "stderr_path",
-    "-C": "constraint",
     "--constraint": "constraint",
     "--gpus-per-node": "gpus-per-node",
     "--ntasks-per-node": "ntasks-per-node",
 }
-SBATCH_REQUIRED_SUBMIT_OPTIONS = set(SBATCH_SUBMIT_OPTION_MAP.values())
 TRAINING_REMOTE_DIR = "/global/cfs/cdirs/m558/superfacility/model_training"
 
 
@@ -96,75 +88,17 @@ def find_training_script_path():
     raise RuntimeError("Could not find training_pm.sbatch")
 
 
-def parse_slurm_duration(duration):
-    # Normalize Slurm duration variants to the seconds expected by AmSC IRI API
-    days = 0
-    time_part = duration.strip()
-    has_days = "-" in time_part
-
-    if has_days:
-        day_part, time_part = time_part.split("-", 1)
-        days = int(day_part)
-
-    time_values = [int(v) for v in time_part.split(":")]
-    n = len(time_values)
-
-    if n > 3:
-        raise ValueError(f"Unsupported Slurm duration format: {duration}")
-
-    # Slurm treats ambiguous durations differently with a day prefix:
-    # D-H[:M[:S]], H:M:S, M:S, or M
-    if has_days:
-        time_values += [0] * (3 - n)
-    elif n == 1:
-        time_values = [0, time_values[0], 0]
-    else:
-        time_values = [0] * (3 - n) + time_values
-
-    hours, minutes, secs = time_values
-    return days * 86400 + hours * 3600 + minutes * 60 + secs
-
-
-def parse_sbatch_submit_options(script_path):
-    # Extract only SBATCH fields that map cleanly onto AmSC IRI API submit options
-    submit_options = {}
-    with open(script_path) as script_file:
-        for line in script_file:
-            line = line.strip()
-            if not line.startswith("#SBATCH"):
-                continue
-
-            directive = line.removeprefix("#SBATCH").strip()
-            if not directive:
-                continue
-
-            # Use shell parsing so quoted SBATCH values are handled correctly
-            tokens = shlex.split(directive, comments=True)
-            if not tokens:
-                continue
-
-            option = tokens[0]
-            value = None
-            if "=" in option:
-                option, value = option.split("=", 1)
-            elif len(tokens) > 1:
-                value = tokens[1]
-
-            submit_option = SBATCH_SUBMIT_OPTION_MAP.get(option)
-            if submit_option and value is not None:
-                submit_options[submit_option] = value
-
-    missing_options = [
-        option
-        for option in SBATCH_REQUIRED_SUBMIT_OPTIONS
-        if option not in submit_options
-    ]
-    if missing_options:
-        missing_list = ", ".join(sorted(missing_options))
-        raise ValueError(f"Missing required SBATCH option(s): {missing_list}")
-
-    # Convert values to the types expected by the AmSC IRI API submit endpoint
-    submit_options["duration"] = parse_slurm_duration(submit_options["duration"])
+def parse_sbatch_submit_options(training_script):
+    """Convert the SBATCH directives of the batch script to AmSC IRI API options."""
+    submit_options = {
+        SBATCH_SUBMIT_OPTION_MAP[option]: value
+        for option, value in re.findall(
+            r"^#SBATCH\s+(\S+?)[\s=]+(\S+)", training_script, re.MULTILINE
+        )
+    }
+    # Convert values to the types expected by the AmSC IRI API
+    hours, minutes, seconds = map(int, submit_options["duration"].split(":"))
+    submit_options["duration"] = hours * 3600 + minutes * 60 + seconds
     submit_options["nodes"] = int(submit_options["nodes"])
     return submit_options
 
@@ -563,15 +497,15 @@ class ModelManager:
             perlmutter = await asyncio.to_thread(nersc.resource, "compute")
             # Get the CFS resource for uploading files shared with compute jobs
             cfs = await asyncio.to_thread(nersc.resource, "cfs")
-            training_script_path = find_training_script_path()
+            training_script = find_training_script_path().read_text()
             remote_config_path = build_remote_training_config_path(
                 experiment,
                 model_type,
             )
             # Reuse SBATCH directives so AmSC IRI API submissions match the batch script
-            submit_options = parse_sbatch_submit_options(training_script_path)
+            submit_options = parse_sbatch_submit_options(training_script)
             launch_spec = build_iri_training_launch_spec(
-                training_script_path.read_text(),
+                training_script,
                 model_type,
                 remote_config_path,
             )
