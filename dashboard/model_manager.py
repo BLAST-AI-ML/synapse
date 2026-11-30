@@ -707,13 +707,8 @@ class ModelManager:
                     config_path,
                     remote_config_path,
                 )
-                upload_task = await asyncio.to_thread(upload_task.wait)
-                if upload_task.state != "completed":
-                    raise RuntimeError(
-                        "Uploading configuration file to NERSC failed "
-                        f"(task {upload_task.id} ended with state "
-                        f"{upload_task.state})"
-                    )
+                # The task is already complete: raise the original error if it failed
+                _ = upload_task.result
                 print(f"Uploaded training configuration to {remote_config_path}")
 
             # Submit the training job through the AmSC IRI API
