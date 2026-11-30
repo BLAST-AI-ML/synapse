@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import tempfile
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from amsc_client import Client
@@ -103,15 +103,9 @@ def update_iriapi_info():
         state.iriapi_key, expires_at = parse_iriapi_credentials(credentials)
         write_iriapi_credentials(credentials)
         # Parse token expiration date from Unix timestamp
-        expiration_utc = datetime.fromtimestamp(
-            expires_at,
-            tz=UTC,
-        )
-        expiration = expiration_utc.astimezone(
-            timezone(expiration_utc.astimezone().utcoffset())
-        )
+        expiration = datetime.fromtimestamp(expires_at, tz=UTC)
         # If token is not expired, update info, else set to expired/unavailable
-        if expiration_utc > datetime.now(UTC):
+        if expiration > datetime.now(UTC):
             # Update token expiration date
             state.iriapi_key_expiration = (
                 f"Valid Until {expiration.strftime(USER_DATE_FORMAT)}"
