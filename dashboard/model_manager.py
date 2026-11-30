@@ -13,7 +13,6 @@ import mlflow.store.artifact.artifact_repo as mlflow_artifact_repo
 import mlflow.store.artifact.cloud_artifact_repo as mlflow_cloud_artifact_repo
 import mlflow.utils.file_utils as mlflow_file_utils
 import yaml
-from amsc_client import Client
 from mlflow.exceptions import MlflowException
 from sfapi_client import AsyncClient
 from sfapi_client.compute import Machine
@@ -24,7 +23,7 @@ from trame.widgets import vuetify3 as vuetify
 from calibration_manager import build_inferred_calibration
 from error_manager import add_error
 from execution_mode_manager import EXECUTION_MODE_ITEMS, remote_backend_unavailable_expr
-from iriapi_manager import monitor_iriapi_job
+from iriapi_manager import connect_to_nersc, monitor_iriapi_job
 from sfapi_manager import monitor_sfapi_job
 from state_manager import state
 from utils import create_date_filter, load_config_dict, timer
@@ -674,10 +673,8 @@ class ModelManager:
         simulation_calibration,
     ):
         try:
-            # Create an authenticated client
-            client = Client(auth_method="globus")
             # Connect to NERSC
-            nersc = await asyncio.to_thread(client.facility, "nersc")
+            nersc = connect_to_nersc()
             # Get the compute resource (Perlmutter)
             perlmutter = await asyncio.to_thread(nersc.resource, "compute")
             # Get the CFS resource for uploading files shared with compute jobs

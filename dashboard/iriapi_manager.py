@@ -1,11 +1,9 @@
 import asyncio
 import json
-import os
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 from amsc_client import Client
+from amsc_client.facility.config import NERSC_CONFIG
 
 from error_manager import add_error
 from nersc_api_common import (
@@ -15,68 +13,26 @@ from nersc_api_common import (
 )
 from state_manager import state
 
-IRIAPI_CREDENTIALS_PATH = Path.home() / ".amsc" / "credentials.json"
+# Key of the NERSC token entry in the credentials file saved by the AmSC client
+NERSC_CREDENTIALS_KEY = f"globus_{NERSC_CONFIG.globus_client_id}"
 
 
-def get_uploaded_iriapi_credentials():
-    content = state.iriapi_key_dict["content"]
-    if isinstance(content, dict):
-        return content
-
-    if isinstance(content, (bytes, bytearray)):
-        content = bytes(content).decode("utf-8")
-
-    return json.loads(content)
+def parse_iriapi_credentials(content):
+    """Return the NERSC access token and its expiration time (Unix timestamp)."""
+    credentials = json.loads(content.decode("utf-8"))
+    if NERSC_CREDENTIALS_KEY not in credentials:
+        raise ValueError(f"Token file must include {NERSC_CREDENTIALS_KEY}")
+    nersc_credentials = credentials[NERSC_CREDENTIALS_KEY]
+    return nersc_credentials["access_token"], nersc_credentials["expires_at"]
 
 
-def write_iriapi_credentials(credentials):
-    IRIAPI_CREDENTIALS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # Write the new credentials to an owner-only temporary file in the same
-    # directory. Once the write finishes, replace the destination in one step:
-    # readers see either the old complete file or the new complete file, never
-    # a partially written new file. Existing permissions on the old file are
-    # not changed before it is replaced.
-    fd, tmp_path = tempfile.mkstemp(
-        dir=IRIAPI_CREDENTIALS_PATH.parent,
-        prefix=f".{IRIAPI_CREDENTIALS_PATH.name}.",
-        suffix=".tmp",
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(credentials, indent=2) + "\n")
-        os.replace(tmp_path, IRIAPI_CREDENTIALS_PATH)
-    except BaseException:
-        try:
-            os.unlink(tmp_path)
-        except FileNotFoundError:
-            pass
-        raise
-    print(f"Wrote AmSC IRI API credentials to {IRIAPI_CREDENTIALS_PATH}")
-
-
-def parse_iriapi_credentials(credentials):
-    if not isinstance(credentials, dict) or len(credentials) != 1:
-        raise ValueError(
-            "Uploaded AmSC IRI API credentials must contain one Globus token entry"
-        )
-
-    globus_key, credentials = next(iter(credentials.items()))
-    if not globus_key.startswith("globus_") or not isinstance(credentials, dict):
-        raise ValueError(
-            "Uploaded AmSC IRI API credentials must contain one globus_* token entry"
-        )
-
-    required_keys = {"access_token", "expires_at"}
-    if not required_keys <= credentials.keys():
-        raise ValueError(
-            "Uploaded AmSC IRI API credentials are missing required token fields"
-        )
-
-    access_token = credentials["access_token"]
-    if isinstance(access_token, (bytes, bytearray)):
-        access_token = bytes(access_token).decode("utf-8")
-
-    return str(access_token).strip(), float(credentials["expires_at"])
+def connect_to_nersc():
+    """Return a NERSC facility client authenticated with the uploaded token."""
+    # Use the token directly rather than the Globus authenticator, which falls
+    # back to an interactive login that the dashboard cannot complete
+    client = Client(token=state.iriapi_key)
+    client.register_facility("nersc", token=state.iriapi_key)
+    return client.facility("nersc")
 
 
 async def refresh_iriapi_job(iriapi_job):
@@ -99,9 +55,9 @@ def update_iriapi_info():
     print("Updating AmSC IRI API info...")
     try:
         # Store the access token from the uploaded file in the corresponding state variable
-        credentials = get_uploaded_iriapi_credentials()
-        state.iriapi_key, expires_at = parse_iriapi_credentials(credentials)
-        write_iriapi_credentials(credentials)
+        state.iriapi_key, expires_at = parse_iriapi_credentials(
+            state.iriapi_key_dict["content"]
+        )
         # Parse token expiration date from Unix timestamp
         expiration = datetime.fromtimestamp(expires_at, tz=UTC)
         # If token is not expired, update info, else set to expired/unavailable
@@ -110,10 +66,11 @@ def update_iriapi_info():
             state.iriapi_key_expiration = (
                 f"Valid Until {expiration.strftime(USER_DATE_FORMAT)}"
             )
-            # Create an authenticated client
-            client = Client(auth_method="globus")
+            nersc = connect_to_nersc()
+            # Raise an error if the token is rejected: listing the projects requires
+            # a valid token, while the resource status below is public
+            nersc.projects()
             # Ping Perlmutter so the UI reflects the current IRI resource status
-            nersc = client.facility("nersc")
             perlmutter = nersc.resource("compute")
             state.iriapi_perlmutter_description = f"{perlmutter.description}"
             state.iriapi_perlmutter_status = f"{perlmutter.status}"
@@ -152,7 +109,7 @@ def load_iriapi_credentials(**kwargs):
     # Skip if triggered on server ready (all state variables marked as modified)
     if len(state.modified_keys) == 1 and state.iriapi_key_dict is not None:
         print("Loading AmSC IRI API credentials...")
-        # Decode, persist, and immediately validate the uploaded token file
+        # Decode and immediately validate the uploaded token file
         update_iriapi_info()
 
 
