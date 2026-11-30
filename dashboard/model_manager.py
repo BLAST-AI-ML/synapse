@@ -111,7 +111,9 @@ def build_remote_training_config_path(experiment, model_type):
     return f"{TRAINING_REMOTE_DIR}/{config_name}"
 
 
-def build_iri_training_launch_spec(training_script, model_type, remote_config_path):
+def build_iri_training_launch_spec(
+    training_script, model_type, remote_config_path, gpus_per_node
+):
     """Split the batch script into the setup and launch parts of an AmSC IRI API job."""
     # Everything before the only srun command is setup, run in the batch shell
     setup, command = training_script.split("\nsrun ")
@@ -120,7 +122,9 @@ def build_iri_training_launch_spec(training_script, model_type, remote_config_pa
         "pre_launch": (
             f"set -- {model_type} {remote_config_path}\n"
             f"{setup}\n"
-            "export model config_path DB_ENV_FILE REGISTRY_NAME IMAGE_NAME IMAGE_VERSION"
+            "export model config_path DB_ENV_FILE REGISTRY_NAME IMAGE_NAME IMAGE_VERSION\n"
+            # Request the GPUs for srun, which does not get them from the job options
+            f"export SLURM_GPUS_PER_NODE={gpus_per_node}"
         ),
         "launcher": "srun",
         "executable": "/bin/bash",
@@ -508,6 +512,7 @@ class ModelManager:
                 training_script,
                 model_type,
                 remote_config_path,
+                submit_options["gpus-per-node"],
             )
             print(f"AmSC IRI API training submit options: {submit_options}")
 
