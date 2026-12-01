@@ -139,9 +139,6 @@ class ParametersManager:
             msg = f"Error occurred when running simulation: {e}"
             add_error(title, msg)
             print(msg)
-            state.simulation_running = False
-            state.simulation_running_status = "Failed"
-            state.flush()
 
     def simulation_trigger(self):
         try:
