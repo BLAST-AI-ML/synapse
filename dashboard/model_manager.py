@@ -333,14 +333,18 @@ class ModelManager:
 
     async def _training_kernel_sfapi(self):
         try:
+            # read the GUI state before the first await, so that later changes
+            # in the GUI do not affect this training job
+            model_type = model_type_dict[state.model_type_verbose]
+            temp_dir = tempfile.TemporaryDirectory()
+            config_path = self._prepare_training_config(temp_dir.name)
             # create an authenticated client
             async with AsyncClient(
                 client_id=state.sfapi_client_id, secret=state.sfapi_key
             ) as client:
                 perlmutter = await client.compute(Machine.perlmutter)
                 # upload the configuration file to NERSC
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    config_path = self._prepare_training_config(temp_dir)
+                with temp_dir:
                     # define the target path on NERSC
                     target_path = "/global/cfs/cdirs/m558/superfacility/model_training"
                     [target_path] = await perlmutter.ls(target_path, directory=True)
@@ -368,7 +372,7 @@ class ModelManager:
                 # replace the --model argument in the python command with the current model type from the state
                 training_script = re.sub(
                     pattern=r"--model \$\{model\}",
-                    repl=rf"--model {model_type_dict[state.model_type_verbose]}",
+                    repl=rf"--model {model_type}",
                     string=training_script,
                 )
 
