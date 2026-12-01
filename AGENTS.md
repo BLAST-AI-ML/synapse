@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Synapse (**Synergistic Software Platform for AI, Physics Simulations, and Experiments**) is a modular framework for building digital twin components at Lawrence Berkeley National Laboratory. It couples experimental data, simulations, and ML models trained on combined data. The platform targets NERSC infrastructure (Spin for cloud services, Superfacility API for HPC on Perlmutter).
+Synapse (**Synergistic Software Platform for AI, Physics Simulations, and Experiments**) is a modular framework for building digital twin components at Lawrence Berkeley National Laboratory. It couples experimental data, simulations, and ML models trained on combined data. The platform targets NERSC infrastructure (Spin for cloud services, Superfacility API and AmSC IRI API for HPC on Perlmutter).
 
 ## Repository Structure
 
@@ -10,7 +10,7 @@ Synapse (**Synergistic Software Platform for AI, Physics Simulations, and Experi
 synapse/
 ├── dashboard/              # Trame-based web GUI application
 │   ├── app.py              # Main entry point (Trame web app)
-│   ├── *_manager.py        # Feature managers (model, parameters, outputs, calibration, optimization, state, sfapi, error)
+│   ├── *_manager.py        # Feature managers (model, parameters, outputs, calibration, optimization, state, sfapi, iriapi, error)
 │   ├── utils.py            # Shared utilities (DB access, plotting, config)
 │   ├── environment.yml     # Conda dependencies for GUI
 │   └── environment-lock.yml
@@ -38,7 +38,7 @@ synapse/
 ## Language and Dependencies
 
 - **Language**: Python 3.12 (managed via Conda)
-- **Dashboard dependencies**: trame (web framework), plotly, pymongo, botorch, pytorch, lume-model, sfapi_client, mlflow
+- **Dashboard dependencies**: trame (web framework), plotly, pymongo, botorch, pytorch, lume-model, sfapi_client, amsc-client, mlflow
 - **ML dependencies**: pytorch (CUDA 12.4), gpytorch, botorch, lume-model, mlflow, pymongo, scikit-learn
 - **Environment management**: Conda with `conda-lock` for reproducible environments. Each component (`dashboard/`, `ml/`) has its own `environment.yml` and `environment-lock.yml`.
 
@@ -109,6 +109,7 @@ The only CI workflow is **CodeQL Advanced** (`.github/workflows/codeql.yml`), wh
 - Data flows through MongoDB (PyMongo) for experiment and simulation data.
 - Data flows through MLflow for ML models.
 - NERSC Superfacility API integration is in `sfapi_manager.py`.
+- AmSC IRI API integration (ML training only) is in `iriapi_manager.py`.
 
 ### ML Training
 
@@ -132,7 +133,7 @@ The only CI workflow is **CodeQL Advanced** (`.github/workflows/codeql.yml`), wh
 4. **Docker builds from root**: Dockerfiles reference paths relative to the repository root. Always run `docker build` from the repository root directory.
 5. **Limited test infrastructure**: There is no pytest/unittest framework, but `tests/test_ml_pipeline.py` can validate ML changes end-to-end (requires a local MLflow server). Always run the linter (`pre-commit run --files <modified files>`) and verify logic through code review.
 6. **Experiment configs are external**: The `experiments/` directory contains cloned private repositories. These are not checked into this repository (excluded via `.gitignore`).
-7. **NERSC-specific infrastructure**: Much of the deployment depends on NERSC services (Spin, Superfacility API, Perlmutter). Code changes affecting deployment or data access should be tested against NERSC services when possible.
+7. **NERSC-specific infrastructure**: Much of the deployment depends on NERSC services (Spin, Superfacility API, AmSC IRI API, Perlmutter). Code changes affecting deployment or data access should be tested against NERSC services when possible.
 
 ## Making Changes
 

@@ -308,7 +308,12 @@ The Docker image is pulled from the [NERSC registry](https://registry.nersc.gov)
 ### Through the dashboard
 
 ````{warning}
-When ML models are trained through the dashboard, Synapse submits the batch script {repo}`ml/training_pm.sbatch` through NERSC's Superfacility API, as the user of the Superfacility API client (see [Generate Superfacility API credentials](dashboard.md#generate-superfacility-api-credentials)).
+When ML models are trained through the dashboard, Synapse submits the batch script {repo}`ml/training_pm.sbatch` with one of the following APIs, depending on the selected training backend:
+
+- NERSC Superfacility API: the job runs as the user of the Superfacility API client (see [Generate Superfacility API credentials](dashboard.md#generate-superfacility-api-credentials)).
+- AmSC IRI API: the job runs as the NERSC user linked to the uploaded token (see [Generate AmSC IRI API credentials](dashboard.md#generate-amsc-iri-api-credentials)).
+
+That user needs write access to the directory where the configuration file and the job logs are stored.
 The batch job reads two files from the `$HOME` of that user, which need to be prepared once:
 
 - `db-podman.profile`: the read-only database password and the MLflow API key, in the format described in [Manually with Docker](#manually-with-docker).
@@ -340,12 +345,20 @@ The batch job reads two files from the `$HOME` of that user, which need to be pr
 ````
 
 ```{note}
-{repo}`ml/training_pm.sbatch` and {repo}`dashboard/model_manager.py` hardcode values of the BELLA deployment: the NERSC project `m558`, the `realtime` QoS, the image `registry.nersc.gov/m558/superfacility/synapse-ml`, and the directory `/global/cfs/cdirs/m558/superfacility/model_training/` for the configuration file and the job logs.
+{repo}`ml/training_pm.sbatch` and {repo}`dashboard/model_manager.py` hardcode values of the BELLA deployment: the NERSC project `m558`, the `debug` QoS, the image `registry.nersc.gov/m558/superfacility/synapse-ml`, and the directory `/global/cfs/cdirs/m558/superfacility/model_training/` for the configuration file and the job logs.
 Other projects need to adapt these values before training ML models through the dashboard.
 ```
 
-Connect to the dashboard deployed for your project at NERSC through Spin (see [Run the dashboard at NERSC](dashboard.md#run-the-dashboard-at-nersc)) and click the `Train` button in the `ML` panel.
-You need to upload valid Superfacility API credentials before you can launch simulations or train ML models directly from the dashboard.
+Connect to the dashboard deployed for your project at NERSC through Spin (see [Run the dashboard at NERSC](dashboard.md#run-the-dashboard-at-nersc)), select the training backend, and click the `Train` button in the `ML` panel.
+The "NERSC Superfacility API" and "AmSC IRI API" backends require valid credentials uploaded through the dashboard.
+The default backend is set by `execution_mode.ml_training` in the experiment's `config.yaml`.
+
+When the AmSC IRI API is used, the dashboard does not submit {repo}`ml/training_pm.sbatch` as is, but reads the job options and commands from it.
+If you modify the script:
+
+- Keep exactly one line starting with `srun`.
+- Add new `#SBATCH` options to `SBATCH_SUBMIT_OPTION_MAP` in {repo}`dashboard/model_manager.py`, and write the time limit as `HH:MM:SS`.
+- Add new shell variables used in the `srun` command to the `export` line in `build_iri_training_launch_spec()` in {repo}`dashboard/model_manager.py`.
 
 ## Model types
 

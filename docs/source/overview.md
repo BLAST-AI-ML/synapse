@@ -4,7 +4,7 @@ Synapse is a modular framework for building digital twin components.
 It supports machine and experiment operators with ML-assisted predictions trained on a combination of continuously measured and simulated data.
 Synapse embraces emerging [integrated research infrastructures](https://www.nersc.gov/what-we-do/computing-for-science/integrated-research-infrastructure) by deploying a user-facing cloud service, using HPC/cloud compute, and exchanging modular components through container registries.
 
-At the moment, Synapse uses NERSC Spin (control and dashboard), the NERSC Superfacility API (simulation submission and ML training on Perlmutter), and the NERSC container registry.
+At the moment, Synapse uses NERSC Spin (control and dashboard), the NERSC Superfacility API (simulation submission and ML training on Perlmutter), the AmSC IRI API (ML training on Perlmutter), and the NERSC container registry.
 Synapse is under active development and is being broadened into an AI-accelerated, portable framework.
 
 Synapse enables physicists to couple experimental data, simulations, and ML models trained on both experimental and simulation data.
@@ -30,14 +30,14 @@ To display ML predictions, the application requires the following:
 
 ## Launching ML training at NERSC
 
-ML models can be trained by launching jobs on Perlmutter from the GUI, through the [NERSC Superfacility API](https://docs.nersc.gov/services/sfapi/).
+ML models can be trained by launching jobs on Perlmutter from the GUI, through the [NERSC Superfacility API](https://docs.nersc.gov/services/sfapi/) or the AmSC IRI API.
 The application requires the following:
 
-- **Superfacility API credential file**: Instructions on generating and uploading the credential file from the GUI are in [Dashboard](dashboard.md#generate-superfacility-api-credentials).
+- **Credential file**: Instructions on generating and uploading the credential file from the GUI are in [Dashboard](dashboard.md#generate-superfacility-api-credentials) for the Superfacility API and in [Dashboard](dashboard.md#generate-amsc-iri-api-credentials) for the AmSC IRI API.
 - **Submission script**: The batch script {repo}`ml/training_pm.sbatch` is copied into the container image pushed to the NERSC registry and deployed through Spin (see {repo}`dashboard.Dockerfile`).
-  It serves as a template for Superfacility API job submission when users launch model training from the GUI.
+  It serves as a template for job submission when users launch model training from the GUI.
 - **Python scripts and configuration files**: These include {repo}`ml/train_model.py`, {repo}`ml/Neural_Net_Classes.py`, and the experiment configuration file `config.yaml`.
-  The Python scripts are copied into the ML container image pushed to the NERSC registry (see {repo}`ml.Dockerfile`), and the Superfacility API job runs them from inside that image on Perlmutter, at `/app/ml/`.
+  The Python scripts are copied into the ML container image pushed to the NERSC registry (see {repo}`ml.Dockerfile`), and the job runs them from inside that image on Perlmutter, at `/app/ml/`.
   When users launch model training from the GUI, only `config.yaml` is copied to the Perlmutter shared file system, for example `/global/cfs/cdirs/m558/superfacility/model_training/` for the BELLA deployment, where the batch job mounts it into the container.
   The `config.yaml` file is automatically populated with the configuration values specified in the GUI before being copied to the shared file system.
 
@@ -60,6 +60,7 @@ Synapse currently assumes these external services:
 - MLflow for registered model storage.
 - NERSC Spin for dashboard deployment.
 - NERSC Superfacility API for Perlmutter jobs.
+- AmSC IRI API for Perlmutter jobs (ML training only).
 - NERSC container registry for dashboard and ML images.
 
 ## Repository layout
