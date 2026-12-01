@@ -3,7 +3,6 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
-from copy import deepcopy
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -394,52 +393,38 @@ class ModelManager:
         # Notify Trame that the dict was modified in-place, so the UI updates
         state.dirty("simulation_calibration")
 
-    def _prepare_training_config(
-        self,
-        temp_dir,
-        experiment,
-        experiment_date_range,
-        simulation_calibration,
-    ):
+    def _prepare_training_config(self, temp_dir):
         """Prepare a training configuration file in the given temporary directory,
         updated with information from the dashboard.
 
         Returns the path to the written configuration file.
         """
-        config_dict = load_config_dict(experiment)
-        config_dict["simulation_calibration"] = simulation_calibration
-        date_filter = create_date_filter(experiment_date_range)
+        config_dict = load_config_dict(state.experiment)
+        config_dict["simulation_calibration"] = state.simulation_calibration
+        date_filter = create_date_filter(state.experiment_date_range)
         config_dict["date_filter"] = date_filter
         config_path = Path(temp_dir) / "config.yaml"
         with open(config_path, "w") as f:
             yaml.dump(config_dict, f)
         return config_path
 
-    async def _training_kernel_sfapi(
-        self,
-        experiment,
-        model_type,
-        experiment_date_range,
-        simulation_calibration,
-    ):
+    async def _training_kernel_sfapi(self):
         try:
+            # read the GUI state before the first await, so that later changes
+            # in the GUI do not affect this training job
+            model_type = model_type_dict[state.model_type_verbose]
+            temp_dir = tempfile.TemporaryDirectory()
+            config_path = self._prepare_training_config(temp_dir.name)
+            remote_config_path = build_remote_training_config_path(
+                state.experiment, model_type
+            )
             # create an authenticated client
             async with AsyncClient(
                 client_id=state.sfapi_client_id, secret=state.sfapi_key
             ) as client:
                 perlmutter = await client.compute(Machine.perlmutter)
                 # upload the configuration file to NERSC
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    config_path = self._prepare_training_config(
-                        temp_dir,
-                        experiment,
-                        experiment_date_range,
-                        simulation_calibration,
-                    )
-                    remote_config_path = build_remote_training_config_path(
-                        experiment,
-                        model_type,
-                    )
+                with temp_dir:
                     [target_path] = await perlmutter.ls(
                         TRAINING_REMOTE_DIR, directory=True
                     )
@@ -480,14 +465,16 @@ class ModelManager:
             state.flush()
             return False
 
-    async def _training_kernel_iriapi(
-        self,
-        experiment,
-        model_type,
-        experiment_date_range,
-        simulation_calibration,
-    ):
+    async def _training_kernel_iriapi(self):
         try:
+            # read the GUI state before the first await, so that later changes
+            # in the GUI do not affect this training job
+            model_type = model_type_dict[state.model_type_verbose]
+            temp_dir = tempfile.TemporaryDirectory()
+            config_path = self._prepare_training_config(temp_dir.name)
+            remote_config_path = build_remote_training_config_path(
+                state.experiment, model_type
+            )
             # Connect to NERSC
             nersc = connect_to_nersc()
             # Get the compute resource (Perlmutter)
@@ -495,10 +482,6 @@ class ModelManager:
             # Get the CFS resource for uploading files shared with compute jobs
             cfs = await asyncio.to_thread(nersc.resource, "cfs")
             training_script = find_training_script_path().read_text()
-            remote_config_path = build_remote_training_config_path(
-                experiment,
-                model_type,
-            )
             # Reuse SBATCH directives so AmSC IRI API submissions match the batch script
             submit_options = parse_sbatch_submit_options(training_script)
             launch_spec = build_iri_training_launch_spec(
@@ -510,13 +493,7 @@ class ModelManager:
             print(f"AmSC IRI API training submit options: {submit_options}")
 
             # Training script is parsed locally; only config.yaml is uploaded
-            with tempfile.TemporaryDirectory() as temp_dir:
-                config_path = self._prepare_training_config(
-                    temp_dir,
-                    experiment,
-                    experiment_date_range,
-                    simulation_calibration,
-                )
+            with temp_dir:
                 print("Uploading configuration file to NERSC...")
                 upload_task = await asyncio.to_thread(
                     cfs.fs.upload,
@@ -551,24 +528,14 @@ class ModelManager:
             state.flush()
             return False
 
-    async def _training_kernel_local(
-        self,
-        experiment,
-        model_type,
-        experiment_date_range,
-        simulation_calibration,
-    ):
+    async def _training_kernel_local(self):
         try:
             ml_dir = (Path(__file__).parent / "../ml").resolve()
             train_model_path = ml_dir / "train_model.py"
+            model_type = model_type_dict[state.model_type_verbose]
 
             with tempfile.TemporaryDirectory() as temp_dir:
-                config_path = self._prepare_training_config(
-                    temp_dir,
-                    experiment,
-                    experiment_date_range,
-                    simulation_calibration,
-                )
+                config_path = self._prepare_training_config(temp_dir)
                 state.model_training_status = "Running"
                 state.flush()
                 print(
@@ -618,24 +585,19 @@ class ModelManager:
     async def training_async(self):
         try:
             print("Training model...")
-            training_mode = state.model_training_mode
-            training_args = (
-                state.experiment,
-                model_type_dict[state.model_type_verbose],
-                list(state.experiment_date_range or []),
-                deepcopy(state.simulation_calibration),
-            )
             state.model_training = True
             state.model_training_status = "Submitting"
             state.flush()
-            if training_mode == "local":
-                result = await self._training_kernel_local(*training_args)
-            elif training_mode == "sfapi":
-                result = await self._training_kernel_sfapi(*training_args)
-            elif training_mode == "iriapi":
-                result = await self._training_kernel_iriapi(*training_args)
+            if state.model_training_mode == "local":
+                result = await self._training_kernel_local()
+            elif state.model_training_mode == "sfapi":
+                result = await self._training_kernel_sfapi()
+            elif state.model_training_mode == "iriapi":
+                result = await self._training_kernel_iriapi()
             else:
-                raise ValueError(f"Unsupported training mode: {training_mode}")
+                raise ValueError(
+                    f"Unsupported training mode: {state.model_training_mode}"
+                )
             if result:
                 state.model_training_time = (
                     datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
