@@ -1,7 +1,6 @@
 import asyncio
 import os
 import re
-import shlex
 import tempfile
 from contextlib import contextmanager
 from copy import deepcopy
@@ -45,13 +44,15 @@ AMSC_MLFLOW_MODEL_URL_EXPR = (
     f"model_type_verbose === '{MODEL_TYPE_NN_ENSEMBLE}' ? 'ensemble_NN' : "
     "model_type_verbose)"
 )
-_NO_PRELOADED_MODEL = object()
 
 model_type_dict = {
     MODEL_TYPE_GP: "GP",
     MODEL_TYPE_NN_SINGLE: "NN",
     MODEL_TYPE_NN_ENSEMBLE: "ensemble_NN",
 }
+
+
+_NO_PRELOADED_MODEL = object()
 
 
 TRAINING_MODE_ITEMS = [
@@ -105,10 +106,7 @@ def parse_sbatch_submit_options(training_script):
 
 def build_remote_training_config_path(experiment, model_type):
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    safe_experiment = re.sub(r"[^A-Za-z0-9_.-]+", "-", experiment).strip("-")
-    safe_model_type = re.sub(r"[^A-Za-z0-9_.-]+", "-", model_type).strip("-")
-    config_name = f"config-{safe_experiment}-{safe_model_type}-{timestamp}.yaml"
-    return f"{TRAINING_REMOTE_DIR}/{config_name}"
+    return f"{TRAINING_REMOTE_DIR}/config-{experiment}-{model_type}-{timestamp}.yaml"
 
 
 def build_iri_training_launch_spec(
@@ -409,11 +407,6 @@ class ModelManager:
         Returns the path to the written configuration file.
         """
         config_dict = load_config_dict(experiment)
-        if config_dict.get("experiment") != experiment:
-            raise ValueError(
-                "Selected experiment does not match config file experiment: "
-                f"{experiment} != {config_dict.get('experiment')}"
-            )
         config_dict["simulation_calibration"] = simulation_calibration
         date_filter = create_date_filter(experiment_date_range)
         config_dict["date_filter"] = date_filter
@@ -469,7 +462,7 @@ class ModelManager:
                 )
                 # point the container's config mount to this job's config file
                 training_script = training_script.replace(
-                    "${config_path}", shlex.quote(remote_config_path)
+                    "${config_path}", remote_config_path
                 )
                 # submit the training job through the Superfacility API
                 sfapi_job = await perlmutter.submit_job(training_script)
@@ -695,7 +688,7 @@ class ModelManager:
                             )
                         with vuetify.VCol(
                             cols=4,
-                            classes="d-flex align-center justify-end",
+                            classes="d-flex align-center",
                         ):
                             with html.A(
                                 href=(
