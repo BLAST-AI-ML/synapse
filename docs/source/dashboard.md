@@ -187,7 +187,10 @@ Open [bellasuperfacility.lbl.gov](https://bellasuperfacility.lbl.gov/).
 :::
 ::::
 
-You need to upload valid Superfacility API credentials before you can launch simulations or train ML models directly from the dashboard.
+You need to upload valid credentials before you can launch jobs at NERSC directly from the dashboard:
+
+- Simulations require Superfacility API credentials.
+- ML training requires Superfacility API or AmSC IRI API credentials, depending on the selected training backend.
 
 ## Generate Superfacility API credentials
 
@@ -231,6 +234,25 @@ Follow the instructions at [docs.nersc.gov/services/sfapi/authentication/#client
 
 7. Run `chmod 600 priv_key.pem` to restrict your private key file to read/write access only.
 
+## Generate AmSC IRI API credentials
+
+1. Activate the conda environment `synapse-gui`:
+   ```bash
+   conda activate synapse-gui
+   ```
+
+2. Log in to NERSC through Globus:
+   ```bash
+   python -c "from amsc_client import Client; Client(auth_method='globus').facility('nersc').projects()"
+   ```
+   Open the URL printed in the terminal, log in with the identity linked to the NERSC user that runs the jobs launched from the dashboard, and paste the authorization code back in the terminal.
+   If you already have valid credentials, the command completes without asking you to log in.
+   ML training jobs expect credential files in the `$HOME` of that user, as described in [Through the dashboard](ml-training.md#through-the-dashboard).
+
+3. Upload the file `$HOME/.amsc/credentials.json` through the "AmSC IRI API" card of the dashboard.
+   The card shows when the token expires.
+   The dashboard does not renew the token: after it expires, or after the dashboard is restarted, repeat these steps and upload the file again.
+
 ## Manager modules
 
 - {repo}`state_manager.py <dashboard/state_manager.py>`: shared Trame server, state, controller, and startup defaults.
@@ -240,6 +262,7 @@ Follow the instructions at [docs.nersc.gov/services/sfapi/authentication/#client
 - {repo}`optimization_manager.py <dashboard/optimization_manager.py>`: model-based input optimization with SciPy.
 - {repo}`calibration_manager.py <dashboard/calibration_manager.py>`: conversion between simulation and experiment variables, in both directions.
 - {repo}`sfapi_manager.py <dashboard/sfapi_manager.py>`: Superfacility API credential upload, Perlmutter status, and job monitoring.
+- {repo}`iriapi_manager.py <dashboard/iriapi_manager.py>`: AmSC IRI API credential upload, Perlmutter status, and job monitoring.
 - {repo}`error_manager.py <dashboard/error_manager.py>`: user-visible error collection.
 - {repo}`utils.py <dashboard/utils.py>`: config loading, database access, date filters, and Plotly figures.
 
@@ -251,7 +274,7 @@ The dashboard has three routes, reachable from the navigation drawer:
   The `Parameters` tab holds the displayed output selector, the input parameter controls, and the plot depth control.
   The `Optimization` tab holds the optimization controls.
   The `ML` tab holds the model controls and the calibration controls.
-- `/hpc` ("HPC Connection"): Genesis AmSC IRI API or NERSC Superfacility API credential and HPC status panel.
+- `/hpc` ("HPC Connection"): NERSC Superfacility API and AmSC IRI API credential and HPC status panels.
 - `/chat` ("AI Assistant"): embedded assistant for experiment support.
   It loads [synapse-chat.lbl.gov](https://synapse-chat.lbl.gov/), which is hardcoded in {repo}`dashboard/app.py`.
 
@@ -259,8 +282,10 @@ The experiment selector, the date range selector, and the error panel belong to 
 
 ## Credential file format
 
-Simulation and ML training launches require a Superfacility API key file uploaded through the dashboard.
-The file must be PEM-formatted and include the Superfacility API client ID as the first line, followed by the private key.
+The Superfacility API key file must be PEM-formatted and include the Superfacility API client ID as the first line, followed by the private key.
+
+The AmSC IRI API token file must be the JSON file `credentials.json` saved by the AmSC client, and include the token for NERSC.
+The dashboard ignores any tokens for other facilities.
 
 ## For maintainers
 

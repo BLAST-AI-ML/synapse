@@ -17,6 +17,7 @@ Each experiment should provide:
 - `database`: MongoDB connection and credential environment variables.
 - `mlflow`: tracking URI and optional API key environment variable.
 - `execution_mode`: ML training and simulation mode hints.
+  `execution_mode.ml_training` sets the default training backend: `local` (default), `iriapi` (AmSC IRI API), or `sfapi` (NERSC Superfacility API).
 - `inputs`: scalar variables with `name`, `type`, `default`, and `value_range`.
 - `outputs`: scalar variables with `name` and `type`.
 

@@ -4,7 +4,7 @@ import re
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import mlflow
 import mlflow.store.artifact.artifact_repo as mlflow_artifact_repo
@@ -20,6 +20,7 @@ from trame.widgets import vuetify3 as vuetify
 
 from calibration_manager import build_inferred_calibration
 from error_manager import add_error
+from iriapi_manager import connect_to_nersc, monitor_iriapi_job
 from sfapi_manager import monitor_sfapi_job
 from state_manager import state
 from utils import create_date_filter, load_config_dict, timer
@@ -51,6 +52,82 @@ model_type_dict = {
 
 
 _NO_PRELOADED_MODEL = object()
+
+
+TRAINING_MODE_ITEMS = [
+    {"title": "Local", "value": "local"},
+    {"title": "AmSC IRI API", "value": "iriapi"},
+    {"title": "NERSC Superfacility API", "value": "sfapi"},
+]
+# Mapping from the SBATCH options used in the training script to the AmSC IRI API ones
+SBATCH_SUBMIT_OPTION_MAP = {
+    "-t": "duration",
+    "-N": "nodes",
+    "-J": "name",
+    "-A": "account",
+    "-q": "queue",
+    "-o": "stdout_path",
+    "-e": "stderr_path",
+    "--constraint": "constraint",
+    "--gpus-per-node": "gpus-per-node",
+    "--ntasks-per-node": "ntasks-per-node",
+}
+TRAINING_REMOTE_DIR = "/global/cfs/cdirs/m558/superfacility/model_training"
+
+
+def find_training_script_path():
+    # Multiple locations supported, to make development easier:
+    #   container (production): script is in cwd
+    #   development, starting the gui app from dashboard/: script is in ../ml/
+    #   development, starting the gui app from the repo root dir: script is in ml/
+    script_locations = [Path.cwd(), Path.cwd() / "../ml", Path.cwd() / "ml"]
+    for script_dir in script_locations:
+        script_path = script_dir / "training_pm.sbatch"
+        if script_path.exists():
+            return script_path
+    raise RuntimeError("Could not find training_pm.sbatch")
+
+
+def parse_sbatch_submit_options(training_script):
+    """Convert the SBATCH directives of the batch script to AmSC IRI API options."""
+    submit_options = {
+        SBATCH_SUBMIT_OPTION_MAP[option]: value
+        for option, value in re.findall(
+            r"^#SBATCH\s+(\S+?)[\s=]+(\S+)", training_script, re.MULTILINE
+        )
+    }
+    # Convert values to the types expected by the AmSC IRI API
+    hours, minutes, seconds = map(int, submit_options["duration"].split(":"))
+    submit_options["duration"] = hours * 3600 + minutes * 60 + seconds
+    submit_options["nodes"] = int(submit_options["nodes"])
+    return submit_options
+
+
+def build_remote_training_config_path(experiment, model_type):
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"{TRAINING_REMOTE_DIR}/config-{experiment}-{model_type}-{timestamp}.yaml"
+
+
+def build_iri_training_launch_spec(
+    training_script, model_type, remote_config_path, gpus_per_node
+):
+    """Split the batch script into the setup and launch parts of an AmSC IRI API job."""
+    # Everything before the only srun command is setup, run in the batch shell
+    setup, command = training_script.split("\nsrun ")
+    return {
+        # Set the script arguments, and export the variables used by the command
+        "pre_launch": (
+            f"set -- {model_type} {remote_config_path}\n"
+            f"{setup}\n"
+            "export model config_path DB_ENV_FILE REGISTRY_NAME IMAGE_NAME IMAGE_VERSION\n"
+            # Request the GPUs for srun, which does not get them from the job options
+            f"export SLURM_GPUS_PER_NODE={gpus_per_node}"
+        ),
+        "launcher": "srun",
+        "executable": "/bin/bash",
+        # Join continuation lines
+        "arguments": ["-lc", command.replace("\\\n", " ").strip()],
+    }
 
 
 def build_mlflow_model_name(config_dict, model_type):
@@ -333,45 +410,45 @@ class ModelManager:
 
     async def _training_kernel_sfapi(self):
         try:
+            # read the GUI state before the first await, so that later changes
+            # in the GUI do not affect this training job
+            model_type = model_type_dict[state.model_type_verbose]
+            temp_dir = tempfile.TemporaryDirectory()
+            config_path = self._prepare_training_config(temp_dir.name)
+            remote_config_path = build_remote_training_config_path(
+                state.experiment, model_type
+            )
             # create an authenticated client
             async with AsyncClient(
                 client_id=state.sfapi_client_id, secret=state.sfapi_key
             ) as client:
                 perlmutter = await client.compute(Machine.perlmutter)
                 # upload the configuration file to NERSC
-                with tempfile.TemporaryDirectory() as temp_dir:
-                    config_path = self._prepare_training_config(temp_dir)
-                    # define the target path on NERSC
-                    target_path = "/global/cfs/cdirs/m558/superfacility/model_training"
-                    [target_path] = await perlmutter.ls(target_path, directory=True)
+                with temp_dir:
+                    [target_path] = await perlmutter.ls(
+                        TRAINING_REMOTE_DIR, directory=True
+                    )
                     with open(config_path, "rb") as temp_file:
                         print("Uploading configuration file to NERSC...")
-                        temp_file.filename = "config.yaml"
+                        temp_file.filename = PurePosixPath(remote_config_path).name
                         await target_path.upload(temp_file)
+                    print(f"Uploaded configuration file to {remote_config_path}")
 
                 # set the path of the script used to submit the training job on NERSC
-                training_script = None
-                # multiple locations supported, to make development easier
-                #   container (production): script is in cwd
-                #   development, starting the gui app from dashboard/: script is in ../ml/
-                #   development, starting the gui app from the repo root dir: script is in ml/
-                script_locations = [Path.cwd(), Path.cwd() / "../ml", Path.cwd() / "ml"]
-                for script_dir in script_locations:
-                    script_path = script_dir / "training_pm.sbatch"
-                    if os.path.exists(script_path):
-                        with open(script_path, "r") as file:
-                            training_script = file.read()
-                        break
-                if training_script is None:
-                    raise RuntimeError("Could not find training_pm.sbatch")
+                training_script_path = find_training_script_path()
+                with open(training_script_path) as file:
+                    training_script = file.read()
 
                 # replace the --model argument in the python command with the current model type from the state
                 training_script = re.sub(
                     pattern=r"--model \$\{model\}",
-                    repl=rf"--model {model_type_dict[state.model_type_verbose]}",
+                    repl=rf"--model {model_type}",
                     string=training_script,
                 )
-
+                # point the container's config mount to this job's config file
+                training_script = training_script.replace(
+                    "${config_path}", remote_config_path
+                )
                 # submit the training job through the Superfacility API
                 sfapi_job = await perlmutter.submit_job(training_script)
                 state.model_training_status = "Submitted"
@@ -379,6 +456,69 @@ class ModelManager:
                 # print some logs
                 print(f"Training job submitted (job ID: {sfapi_job.jobid})")
                 return await monitor_sfapi_job(sfapi_job, "model_training_status")
+        except Exception as e:
+            title = "Unable to complete remote training"
+            msg = f"Error occurred when executing remote training: {e}"
+            add_error(title, msg)
+            print(msg)
+            state.model_training_status = "Failed"
+            state.flush()
+            return False
+
+    async def _training_kernel_iriapi(self):
+        try:
+            # read the GUI state before the first await, so that later changes
+            # in the GUI do not affect this training job
+            model_type = model_type_dict[state.model_type_verbose]
+            temp_dir = tempfile.TemporaryDirectory()
+            config_path = self._prepare_training_config(temp_dir.name)
+            remote_config_path = build_remote_training_config_path(
+                state.experiment, model_type
+            )
+            # Connect to NERSC
+            nersc = connect_to_nersc()
+            # Get the compute resource (Perlmutter)
+            perlmutter = await asyncio.to_thread(nersc.resource, "compute")
+            # Get the CFS resource for uploading files shared with compute jobs
+            cfs = await asyncio.to_thread(nersc.resource, "cfs")
+            training_script = find_training_script_path().read_text()
+            # Reuse SBATCH directives so AmSC IRI API submissions match the batch script
+            submit_options = parse_sbatch_submit_options(training_script)
+            launch_spec = build_iri_training_launch_spec(
+                training_script,
+                model_type,
+                remote_config_path,
+                submit_options["gpus-per-node"],
+            )
+            print(f"AmSC IRI API training submit options: {submit_options}")
+
+            # Training script is parsed locally; only config.yaml is uploaded
+            with temp_dir:
+                print("Uploading configuration file to NERSC...")
+                upload_task = await asyncio.to_thread(
+                    cfs.fs.upload,
+                    config_path,
+                    remote_config_path,
+                )
+                # The task is already complete: raise the original error if it failed
+                _ = upload_task.result
+                print(f"Uploaded training configuration to {remote_config_path}")
+
+            # Submit the training job through the AmSC IRI API
+            # (SBATCH options without a dedicated submit() keyword, such as
+            # constraint and gpus-per-node, are passed as custom attributes)
+            iriapi_job = await asyncio.to_thread(
+                perlmutter.submit,
+                directory=TRAINING_REMOTE_DIR,
+                **launch_spec,
+                **submit_options,
+            )
+            state.model_training_status = "Submitted"
+            state.flush()
+            # Print some logs
+            print(f"Training job submitted (job ID: {iriapi_job.id})")
+            return await monitor_iriapi_job(iriapi_job, "model_training_status")
+
         except Exception as e:
             title = "Unable to complete remote training"
             msg = f"Error occurred when executing remote training: {e}"
@@ -452,6 +592,8 @@ class ModelManager:
                 result = await self._training_kernel_local()
             elif state.model_training_mode == "sfapi":
                 result = await self._training_kernel_sfapi()
+            elif state.model_training_mode == "iriapi":
+                result = await self._training_kernel_iriapi()
             else:
                 raise ValueError(
                     f"Unsupported training mode: {state.model_training_mode}"
@@ -595,6 +737,15 @@ class ModelManager:
                                 )
                     with vuetify.VRow():
                         with vuetify.VCol():
+                            vuetify.VSelect(
+                                v_model=("model_training_mode",),
+                                label="Training backend",
+                                items=(TRAINING_MODE_ITEMS,),
+                                dense=True,
+                                hide_details=True,
+                            )
+                    with vuetify.VRow():
+                        with vuetify.VCol():
                             vuetify.VTextField(
                                 v_model_number=("model_training_status",),
                                 label="Training status",
@@ -611,7 +762,9 @@ class ModelManager:
                                     (
                                         "model_training || "
                                         "(model_training_mode === 'sfapi' && "
-                                        "sfapi_perlmutter_status !== 'active')"
+                                        "sfapi_perlmutter_status !== 'active') || "
+                                        "(model_training_mode === 'iriapi' && "
+                                        "iriapi_perlmutter_status !== 'up')"
                                     ),
                                 ),
                                 block=True,

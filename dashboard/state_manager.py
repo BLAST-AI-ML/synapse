@@ -42,6 +42,12 @@ def initialize_state():
     state.optimization_status = None
     # Opacity
     state.opacity = 0.05
+    # IRI API
+    state.iriapi_key = None
+    state.iriapi_key_dict = None
+    state.iriapi_key_expiration = "Unavailable"
+    state.iriapi_perlmutter_description = "Unavailable"
+    state.iriapi_perlmutter_status = "unavailable"
     # Superfacility API
     state.sfapi_client_id = None
     state.sfapi_key = None
